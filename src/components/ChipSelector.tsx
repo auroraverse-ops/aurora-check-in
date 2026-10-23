@@ -28,6 +28,7 @@ const ChipSelector = ({ label, options, noneOption, selected, onChange }: ChipSe
             <button
               key={option}
               type="button"
+              lang="de"
               onClick={() => handleToggle(option)}
               className={`aurora-chip ${active ? 'active' : ''}`}
             >
