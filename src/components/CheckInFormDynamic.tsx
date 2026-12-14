@@ -100,6 +100,9 @@ const CheckInFormDynamic = ({ config, onSubmit }: Props) => {
   const [autofill] = useState(() => autofillErlaubt(window.location.search));
   const [isLoading, setIsLoading] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
+  // Begruessung mit Vornamen (Leutkirch 17.09.): nur der eben selbst eingegebene Vorname,
+  // nur fuer die Dauer des Dankesbildschirms; danach wieder leer (oeffentliches Tablet).
+  const [begruessungsName, setBegruessungsName] = useState("");
 
   // Einwilligungs-Architektur T6: das Formular wird nur noch gerendert, wenn der
   // v3-Weg aktiv ist (CheckinPage zeigt sonst die Wartemeldung). Den v2-Rueckfall
@@ -108,7 +111,10 @@ const CheckInFormDynamic = ({ config, onSubmit }: Props) => {
 
   useEffect(() => {
     if (!isSuccess) return;
-    const timer = setTimeout(() => setIsSuccess(false), 10000);
+    const timer = setTimeout(() => {
+      setIsSuccess(false);
+      setBegruessungsName("");
+    }, 10000);
     return () => clearTimeout(timer);
   }, [isSuccess]);
 
@@ -239,6 +245,7 @@ const CheckInFormDynamic = ({ config, onSubmit }: Props) => {
       }
 
       await onSubmit(payload);
+      setBegruessungsName(result.data.vorname);
       setIsSuccess(true);
       setFormData({
         anrede: "",
@@ -288,7 +295,9 @@ const CheckInFormDynamic = ({ config, onSubmit }: Props) => {
           </svg>
         </div>
         <h2 className="text-3xl font-bold text-white leading-snug">
-          Willkommen bei {config.tenant_name},
+          {begruessungsName
+            ? <>Hallo {begruessungsName}, willkommen bei {config.tenant_name}!</>
+            : <>Willkommen bei {config.tenant_name},</>}
         </h2>
         <p className="text-xl text-white/80 font-medium">
           Schön dass du da bist!
