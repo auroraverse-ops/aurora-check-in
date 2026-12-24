@@ -111,11 +111,11 @@ const CONFIG_API_BASE = import.meta.env.VITE_SUPABASE_URL || 'https://supabase-t
 
 // Ohne Grenze bliebe ein hängendes Tablet mit den Angaben des Kunden stehen.
 const ANTWORT_GRENZE_MS = 30_000
-async function mitGrenze(url: string, init: RequestInit = {}): Promise<Response> {
+async function mitGrenze(aufruf: (signal: AbortSignal) => Promise<Response>): Promise<Response> {
   const abbruch = new AbortController()
   const uhr = setTimeout(() => abbruch.abort(), ANTWORT_GRENZE_MS)
   try {
-    return await fetch(url, { ...init, signal: abbruch.signal })
+    return await aufruf(abbruch.signal)
   } catch (e) {
     if (abbruch.signal.aborted) throw new Error('Der Server antwortet gerade nicht. Bitte versuche es noch einmal oder wende dich an das Team.')
     throw e
@@ -128,7 +128,7 @@ export async function fetchCheckinConfig(tenantSlug: string, filialeSlug?: strin
   const params = new URLSearchParams({ tenant: tenantSlug })
   if (filialeSlug) params.set('filiale', filialeSlug)
 
-  const res = await mitGrenze(`${CONFIG_API_BASE}/functions/v1/checkin-config?${params}`)
+  const res = await mitGrenze((signal) => fetch(`${CONFIG_API_BASE}/functions/v1/checkin-config?${params}`, { signal }))
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: 'Unbekannter Fehler' }))
     throw new Error(err.error || `Config-Fehler (${res.status})`)
@@ -177,14 +177,15 @@ export async function submitCheckin(
   const requestId = offenerVersuch?.inhalt === inhalt ? offenerVersuch.id : safeRandomUUID()
   offenerVersuch = { inhalt, id: requestId }
 
-  const res = await mitGrenze(submitUrl, {
+  const res = await mitGrenze((signal) => fetch(submitUrl, {
+    signal,
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       'X-Checkin-Token': submitToken,
     },
     body: JSON.stringify({ ...data, request_id: requestId }),
-  })
+  }))
 
   offenerVersuch = null
   if (!res.ok) {
