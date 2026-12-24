@@ -101,14 +101,26 @@ const CheckinPage = () => {
     loadConfig();
   }, [loadConfig]);
 
-  // Token alle 12 Minuten erneuern (TTL = 15 Min, Refresh bei 80%)
+  // Im Hintergrund erneuern: ohne Ladebild und ohne Fehlerseite, sonst verschwände das Formular
+  // samt allem, was der Kunde gerade eingetippt hat (CI-02). Scheitert es, bleibt der alte Stand.
+  const [fehlversuche, setFehlversuche] = useState(0);
+  const erneuereStill = useCallback(async () => {
+    if (!tenant) return;
+    try {
+      const cfg = await fetchCheckinConfig(tenant, filiale);
+      setConfig(cfg);
+      setFehlversuche(0);
+    } catch {
+      setFehlversuche((n) => n + 1);
+    }
+  }, [tenant, filiale]);
+
+  // Token alle 12 Minuten erneuern (TTL = 15 Min, Refresh bei 80%), nach einem Fehlschlag jede Minute.
   useEffect(() => {
     if (!config) return;
-    const interval = setInterval(() => {
-      loadConfig();
-    }, 12 * 60 * 1000);
-    return () => clearInterval(interval);
-  }, [config, loadConfig]);
+    const timer = setTimeout(erneuereStill, (fehlversuche > 0 ? 1 : 12) * 60 * 1000);
+    return () => clearTimeout(timer);
+  }, [config, fehlversuche, erneuereStill]);
 
   // Video-Geschwindigkeit
   useEffect(() => {
@@ -127,7 +139,7 @@ const CheckinPage = () => {
       return await submitCheckin(config.submit_url, config.submit_token, data);
     } catch (err) {
       if (istWortlautVeraltet(err)) {
-        await loadConfig();
+        await erneuereStill();
         throw new Error(CONSENT_VERALTET_HINWEIS);
       }
       throw err;
