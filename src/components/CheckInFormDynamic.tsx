@@ -349,8 +349,9 @@ const CheckInFormDynamic = ({ config, onSubmit }: Props) => {
     <form
       key={formularNr}
       onSubmit={handleSubmit}
-      onClickCapture={() => setBeruehrt(true)}
-      onInputCapture={() => setBeruehrt(true)}
+      // Nicht als Capture: React zeichnet sonst vor dem Übernehmen neu, und das erste getippte Zeichen geht verloren.
+      onClick={() => setBeruehrt(true)}
+      onInput={() => setBeruehrt(true)}
       className="space-y-8"
     >
       {/* Anrede — Pflichtfeld, vor dem Namen. UI-Label "Sonstiges" -> DB "divers" */}
