@@ -16,24 +16,31 @@ export function useLeerlauf(aktiv: boolean, onAblauf: () => void): { fragen: boo
   useEffect(() => {
     if (!aktiv) return;
     zuletzt.current = Date.now();
+    const leeren = () => {
+      zuletzt.current = Date.now();
+      setFragen(false);
+      ablauf.current();
+    };
+    const abgelaufen = () => Date.now() - zuletzt.current >= LEERLAUF_LEEREN_MS;
+    // Beim Aufwachen des Tablets sofort prüfen, nicht erst beim nächsten Takt.
+    const aufwachen = () => { if (abgelaufen()) leeren(); };
     const lebenszeichen = () => {
+      if (abgelaufen()) return leeren();
       // Nach Ablauf zählt die Berührung nicht mehr: Sie kann schon vom nächsten Kunden stammen.
       if (Date.now() - zuletzt.current < LEERLAUF_FRAGE_MS) zuletzt.current = Date.now();
     };
     const arten = ["pointerdown", "keydown", "input", "scroll"] as const;
     arten.forEach((a) => window.addEventListener(a, lebenszeichen, { capture: true, passive: true }));
+    document.addEventListener("visibilitychange", aufwachen);
+    window.addEventListener("pageshow", aufwachen);
     const takt = setInterval(() => {
-      const ruhe = Date.now() - zuletzt.current;
-      if (ruhe >= LEERLAUF_LEEREN_MS) {
-        zuletzt.current = Date.now();
-        setFragen(false);
-        ablauf.current();
-      } else {
-        setFragen(ruhe >= LEERLAUF_FRAGE_MS);
-      }
+      if (abgelaufen()) leeren();
+      else setFragen(Date.now() - zuletzt.current >= LEERLAUF_FRAGE_MS);
     }, 1000);
     return () => {
       arten.forEach((a) => window.removeEventListener(a, lebenszeichen, { capture: true }));
+      document.removeEventListener("visibilitychange", aufwachen);
+      window.removeEventListener("pageshow", aufwachen);
       clearInterval(takt);
       setFragen(false);
     };

@@ -109,11 +109,26 @@ export interface Rechtsseiten {
 // Config-API-URL — Default Testserver, überschreibbar per Env
 const CONFIG_API_BASE = import.meta.env.VITE_SUPABASE_URL || 'https://supabase-test.askitech.de'
 
+// Ohne Grenze bliebe ein hängendes Tablet mit den Angaben des Kunden stehen.
+const ANTWORT_GRENZE_MS = 30_000
+async function mitGrenze(url: string, init: RequestInit = {}): Promise<Response> {
+  const abbruch = new AbortController()
+  const uhr = setTimeout(() => abbruch.abort(), ANTWORT_GRENZE_MS)
+  try {
+    return await fetch(url, { ...init, signal: abbruch.signal })
+  } catch (e) {
+    if (abbruch.signal.aborted) throw new Error('Der Server antwortet gerade nicht. Bitte versuche es noch einmal oder wende dich an das Team.')
+    throw e
+  } finally {
+    clearTimeout(uhr)
+  }
+}
+
 export async function fetchCheckinConfig(tenantSlug: string, filialeSlug?: string): Promise<CheckinConfig> {
   const params = new URLSearchParams({ tenant: tenantSlug })
   if (filialeSlug) params.set('filiale', filialeSlug)
 
-  const res = await fetch(`${CONFIG_API_BASE}/functions/v1/checkin-config?${params}`)
+  const res = await mitGrenze(`${CONFIG_API_BASE}/functions/v1/checkin-config?${params}`)
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: 'Unbekannter Fehler' }))
     throw new Error(err.error || `Config-Fehler (${res.status})`)
@@ -143,6 +158,10 @@ export class CheckinSubmitError extends Error {
   }
 }
 
+// Bricht die Verbindung ab, kann der Check-in trotzdem angekommen sein. Ein zweiter Versuch mit denselben Angaben
+// trägt deshalb dieselbe Kennung.
+let offenerVersuch: { inhalt: string; id: string } | null = null
+
 export async function submitCheckin(
   submitUrl: string,
   submitToken: string,
@@ -154,9 +173,11 @@ export async function submitCheckin(
   // safeRandomUUID statt crypto.randomUUID(): letzteres crasht auf iOS Safari <15.4
   // bzw. im Non-Secure-Context (HTTP-Messe-Tablet). request_id dient nur der
   // Idempotenz — kein Sicherheitswert, Fallbacks daher unbedenklich.
-  const requestId = safeRandomUUID()
+  const inhalt = JSON.stringify(data)
+  const requestId = offenerVersuch?.inhalt === inhalt ? offenerVersuch.id : safeRandomUUID()
+  offenerVersuch = { inhalt, id: requestId }
 
-  const res = await fetch(submitUrl, {
+  const res = await mitGrenze(submitUrl, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -165,6 +186,7 @@ export async function submitCheckin(
     body: JSON.stringify({ ...data, request_id: requestId }),
   })
 
+  offenerVersuch = null
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: 'Unbekannter Fehler' }))
     throw new CheckinSubmitError(

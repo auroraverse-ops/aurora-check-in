@@ -121,6 +121,21 @@ describe('CI-11: verlassenes Formular', () => {
     expect(screen.queryByText('Neu beginnen')).toBeNull()
   })
 
+  it('wacht das Tablet nach Ablauf auf, leert schon die erste Berührung', async () => {
+    await oeffnen()
+    tippe('Dora')
+    vi.setSystemTime(Date.now() + 10 * MIN) // Uhr läuft weiter, Zeitgeber nicht
+    fireEvent.pointerDown(document.body)
+    expect(vorname().value).toBe('')
+  })
+
+  it('die Eingabetaste im Dialog löscht nichts: „Weiter ausfüllen“ ist vorgewählt', async () => {
+    await oeffnen()
+    tippe('Dora')
+    await vor(3 * MIN + 2000)
+    expect(document.activeElement).toHaveTextContent('Weiter ausfüllen')
+  })
+
   it('„Neu beginnen“ fragt nach und leert', async () => {
     await oeffnen()
     tippe('Dora')

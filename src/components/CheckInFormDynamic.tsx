@@ -241,16 +241,19 @@ const CheckInFormDynamic = ({ config, onSubmit }: Props) => {
         sonnenbrille_ohne_staerke: formData.sehhilfe.includes("sonnenbrille_ohne_staerke"),
       };
 
+      // Nur senden, was gerade zu sehen ist: Der Betrieb kann ein Feld beim Erneuern abgeschaltet haben.
+      const hobbys = config.fields.hobbys ? formData.hobbys : [];
+      const beschwerden = config.fields.beschwerden ? formData.beschwerden : [];
       const hobbysObj = {
-        sport: formData.hobbys.filter((h) => HOBBY_SPORT.includes(h)),
-        naharbeit: formData.hobbys.filter((h) => HOBBY_NAHARBEIT.includes(h)),
-        outdoor: formData.hobbys.filter((h) => HOBBY_OUTDOOR.includes(h)),
+        sport: hobbys.filter((h) => HOBBY_SPORT.includes(h)),
+        naharbeit: hobbys.filter((h) => HOBBY_NAHARBEIT.includes(h)),
+        outdoor: hobbys.filter((h) => HOBBY_OUTDOOR.includes(h)),
       };
 
       const beschwerdenObj = {
-        trockene_augen: formData.beschwerden.includes("Trockene Augen"),
-        nackenschmerzen: formData.beschwerden.includes("Nackenschmerzen"),
-        lichtempfindlichkeit: formData.beschwerden.includes("Lichtempfindlichkeit"),
+        trockene_augen: beschwerden.includes("Trockene Augen"),
+        nackenschmerzen: beschwerden.includes("Nackenschmerzen"),
+        lichtempfindlichkeit: beschwerden.includes("Lichtempfindlichkeit"),
       };
 
       const payload: Record<string, unknown> = {
@@ -267,7 +270,7 @@ const CheckInFormDynamic = ({ config, onSubmit }: Props) => {
         email_nicht_vorhanden: result.data.email_nicht_vorhanden,
         sehhilfe: sehhilfeObj,
         hobbys: hobbysObj,
-        bildschirmzeit: result.data.bildschirmzeit,
+        bildschirmzeit: config.fields.bildschirmzeit ? result.data.bildschirmzeit : LEERES_FORMULAR.bildschirmzeit,
         beschwerden: beschwerdenObj,
       };
 
@@ -288,7 +291,7 @@ const CheckInFormDynamic = ({ config, onSubmit }: Props) => {
 
       // Marketing-Attribution (2026-07): nur senden wenn der Kunde etwas ausgewaehlt
       // hat. Leerer String -> Feld weglassen (Backend speichert dann NULL).
-      if (result.data.marketing_quelle) {
+      if (config.fields.marketing_quelle && result.data.marketing_quelle) {
         payload.marketing_quelle = result.data.marketing_quelle;
       }
 
@@ -579,21 +582,22 @@ const CheckInFormDynamic = ({ config, onSubmit }: Props) => {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="gap-3">
-            <AlertDialogCancel
-              className="min-h-12 text-base border-white/20 bg-white/10 text-white hover:bg-white/20 hover:text-white"
+            <AlertDialogAction
+              className="min-h-12 text-base border border-white/20 bg-white/10 text-white hover:bg-white/20"
               onClick={neuBeginnen}
             >
               {leerlauf.fragen ? "Neu beginnen" : "Angaben löschen"}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              className="min-h-12 text-base"
+            </AlertDialogAction>
+            {/* Als „Abbrechen“ angelegt, weil der Dialog diesen Knopf vorwählt: Die Eingabetaste darf nichts löschen. */}
+            <AlertDialogCancel
+              className="mt-0 min-h-12 text-base border-0 bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
               onClick={() => {
                 setNeuFrage(false);
                 leerlauf.weiter();
               }}
             >
               Weiter ausfüllen
-            </AlertDialogAction>
+            </AlertDialogCancel>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
