@@ -556,10 +556,16 @@ const CheckInFormDynamic = ({ config, onSubmit }: Props) => {
         <button
           type="submit"
           disabled={isLoading || !darfAbsenden(consentAuswahl)}
+          aria-describedby={darfAbsenden(consentAuswahl) ? undefined : "absenden-hinweis"}
           className="aurora-button"
         >
           {isLoading ? "WIRD VERARBEITET..." : "JETZT EINCHECKEN"}
         </button>
+        {!isLoading && config.consent?.verfuegbar && !darfAbsenden(consentAuswahl) && (
+          <p id="absenden-hinweis" className="mt-3 text-center text-base text-white/80">
+            Bitte bestätige oben zuerst die Einwilligung zur Versorgung.
+          </p>
+        )}
         {!autofill && (
           <button
             type="button"

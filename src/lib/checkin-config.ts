@@ -118,6 +118,8 @@ async function mitGrenze(aufruf: (signal: AbortSignal) => Promise<Response>): Pr
     return await aufruf(abbruch.signal)
   } catch (e) {
     if (abbruch.signal.aborted) throw new Error('Der Server antwortet gerade nicht. Bitte versuche es noch einmal oder wende dich an das Team.')
+    // Ohne Netz wirft fetch einen TypeError mit englischem Browsertext („Load failed“, „Failed to fetch“).
+    if (e instanceof TypeError) throw new Error('Keine Verbindung. Bitte prüfe das WLAN und versuche es noch einmal.')
     throw e
   } finally {
     clearTimeout(uhr)
