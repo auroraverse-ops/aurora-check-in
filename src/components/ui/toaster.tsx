@@ -15,7 +15,7 @@ export function Toaster() {
             </div>
             {action}
             {/* Eine Meldung, die stehen bleibt, braucht auch ohne Maus ein sichtbares Kreuz. */}
-            <ToastClose className={props.duration === Infinity ? "right-0 top-0 p-3 opacity-100" : undefined} />
+            <ToastClose className={props.duration === Infinity ? "right-0 top-0 p-4 opacity-100 group-[.destructive]:text-white" : undefined} />
           </Toast>
         );
       })}
