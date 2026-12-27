@@ -174,8 +174,10 @@ export class CheckinSubmitError extends Error {
 
 const ANTWORT_UNKLAR = 'Der Server hat nicht richtig geantwortet. Dein Check-in kann trotzdem angekommen sein. Bitte sende ihn noch einmal ab, er kommt nicht doppelt an.'
 
-// Bricht die Verbindung ab oder antwortet der Server mit einem Fehler (5xx) oder unlesbar, kann der Check-in trotzdem angekommen sein. Ein zweiter Versuch mit denselben Angaben
-// trägt deshalb dieselbe Kennung.
+// Bricht die Verbindung ab oder antwortet der Server mit einem Fehler (5xx) oder unlesbar, kann der Check-in trotzdem
+// angekommen sein. Jeder weitere Versuch mit denselben Angaben trägt deshalb dieselbe Kennung, bis einer bestätigt ist.
+// Auch eine Ablehnung verwirft sie nicht: 401 und 429 können kommen, bevor der Server nach der Kennung sieht, und sagen
+// nichts über einen früheren Versuch. Geänderte Angaben oder Einwilligungstexte bekommen ohnehin eine neue.
 let offenerVersuch: { inhalt: string; id: string } | null = null
 
 export async function submitCheckin(
@@ -208,7 +210,7 @@ export async function submitCheckin(
 
   const angekommen = res.ok && antwort?.ok === true
   const abgelehnt = res.status >= 400 && res.status < 500
-  if (angekommen || abgelehnt) offenerVersuch = null
+  if (angekommen) offenerVersuch = null
   if (!angekommen) {
     throw new CheckinSubmitError(
       fehlertext(antwort, abgelehnt ? 'Der Check-in wurde nicht angenommen. Bitte versuche es noch einmal oder wende dich an das Team.' : ANTWORT_UNKLAR),

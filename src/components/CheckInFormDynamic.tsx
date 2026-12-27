@@ -270,7 +270,8 @@ const CheckInFormDynamic = ({ config, onSubmit }: Props) => {
         email_nicht_vorhanden: result.data.email_nicht_vorhanden,
         sehhilfe: sehhilfeObj,
         hobbys: hobbysObj,
-        bildschirmzeit: config.fields.bildschirmzeit ? result.data.bildschirmzeit : LEERES_FORMULAR.bildschirmzeit,
+        // Ohne die Frage kein Wert: Die Vorgabe von 10 Stunden stünde sonst als Angabe des Kunden in der Akte.
+        ...(config.fields.bildschirmzeit ? { bildschirmzeit: result.data.bildschirmzeit } : {}),
         beschwerden: beschwerdenObj,
       };
 

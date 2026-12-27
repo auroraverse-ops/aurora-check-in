@@ -110,6 +110,7 @@ const CheckinPage = () => {
     try {
       const cfg = await fetchCheckinConfig(tenant, filiale);
       setConfig(cfg);
+      setError(null); // Eine alte Fehlerseite stünde sonst vor dem wieder verfügbaren Formular.
       setFehlversuche(0);
       return cfg;
     } catch {

@@ -73,6 +73,18 @@ describe('CI-02: Einstellungen erneuern', () => {
     expect(haken()).toHaveAttribute('aria-checked', 'false')
     expect(vorname().value).toBe('Dora')
   })
+
+  it('zeigt nach gelungenem stillem Erneuern wieder das Formular statt der alten Fehlerseite', async () => {
+    const gesperrt = einstellungen()
+    vi.mocked(fetchCheckinConfig).mockResolvedValue({ ...gesperrt, consent: { ...gesperrt.consent!, verfuegbar: false } })
+    await oeffnen()
+    vi.mocked(fetchCheckinConfig).mockRejectedValueOnce(new Error('kein Netz')).mockResolvedValue(einstellungen())
+    await act(async () => { fireEvent.click(screen.getByText('Erneut versuchen')); await vi.advanceTimersByTimeAsync(0) })
+    expect(vorname()).toBeNull()
+    await vor(12 * MIN + 100)
+    expect(screen.queryByText('kein Netz')).toBeNull()
+    expect(vorname()).toBeInTheDocument()
+  })
 })
 
 describe('CI-11: verlassenes Formular', () => {
@@ -146,8 +158,7 @@ describe('CI-11: verlassenes Formular', () => {
   })
 })
 
-it('veralteter Text beim Absenden (409): Angaben bleiben, Haken gelöst', async () => {
-  await oeffnen('?geraet=handy')
+async function ausfuellen() {
   const setze = (id: string, w: string) => fireEvent.input(document.getElementById(id)!, { target: { value: w } })
   fireEvent.click(screen.getByText('Frau'))
   setze('vorname', 'Dora'); setze('nachname', 'Probe'); setze('handy', '0000 1111'); setze('email', 'dora@example.invalid')
@@ -155,10 +166,28 @@ it('veralteter Text beim Absenden (409): Angaben bleiben, Haken gelöst', async 
   fireEvent.change(t, { target: { value: '12' } }); fireEvent.change(m, { target: { value: '03' } }); fireEvent.change(j, { target: { value: '1980' } })
   fireEvent.click(screen.getByText('Brille'))
   fireEvent.click(haken())
+}
+const absenden = () => act(async () => { fireEvent.submit(document.querySelector('form')!); await vi.advanceTimersByTimeAsync(0) })
+
+it('veralteter Text beim Absenden (409): Angaben bleiben, Haken gelöst', async () => {
+  await oeffnen('?geraet=handy')
+  await ausfuellen()
   vi.mocked(submitCheckin).mockRejectedValueOnce(new CheckinSubmitError('veraltet', 409, 'consent_text_veraltet'))
   vi.mocked(fetchCheckinConfig).mockResolvedValue(einstellungen('neu'))
-  await act(async () => { fireEvent.submit(document.querySelector('form')!); await vi.advanceTimersByTimeAsync(0) })
+  await absenden()
   expect(submitCheckin).toHaveBeenCalledTimes(1)
   expect(vorname().value).toBe('Dora')
   expect(haken()).toHaveAttribute('aria-checked', 'false')
+})
+
+it.each([true, false])('Bildschirmzeit geht nur mit, wenn der Betrieb danach fragt (%s)', async (gefragt) => {
+  const e = einstellungen()
+  vi.mocked(fetchCheckinConfig).mockResolvedValue({ ...e, fields: { ...e.fields, bildschirmzeit: gefragt } })
+  vi.mocked(submitCheckin).mockResolvedValue({ ok: true })
+  await oeffnen('?geraet=handy')
+  await ausfuellen()
+  await absenden()
+  const gesendet = vi.mocked(submitCheckin).mock.calls[0][2]
+  if (gefragt) expect(gesendet.bildschirmzeit).toBe(10)
+  else expect(gesendet).not.toHaveProperty('bildschirmzeit')
 })

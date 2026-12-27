@@ -44,14 +44,50 @@ describe('Antwort unbrauchbar', () => {
     expect(zweite).toBe(erste)
   })
 
-  it('nimmt nach Erfolg oder Ablehnung eine neue Kennung und zeigt den Satz des Servers', async () => {
+  it('zeigt bei einer Ablehnung den Satz des Servers und nimmt erst nach Erfolg eine neue Kennung', async () => {
     const holen = vi.fn().mockResolvedValueOnce(new Response('{"error":"Zu viele Check-ins","code":"x"}', { status: 429 }))
       .mockImplementation(async () => gut())
     vi.stubGlobal('fetch', holen)
     await expect(submitCheckin('https://example.invalid', 'z', { c: 3 })).rejects.toMatchObject({ message: 'Zu viele Check-ins', status: 429, code: 'x' })
     await submitCheckin('https://example.invalid', 'z', { c: 3 })
     await submitCheckin('https://example.invalid', 'z', { c: 3 })
-    expect(new Set(kennungen(holen)).size).toBe(3)
+    const [abgelehnt, erfolg, danach] = kennungen(holen)
+    expect(erfolg).toBe(abgelehnt)
+    expect(danach).not.toBe(erfolg)
+  })
+
+  // Der erste Versuch läuft im Server weiter, der zweite wird vor der Kennungsprüfung abgewiesen.
+  it.each([429, 401])('Zeitlimit, dann %i: Auch der dritte Versuch trägt dieselbe Kennung', async (status) => {
+    vi.useFakeTimers()
+    try {
+      const holen = vi.fn()
+        .mockImplementationOnce((_ziel: string, { signal }: { signal: AbortSignal }) =>
+          new Promise((_, fehler) => signal.addEventListener('abort', () => fehler(new DOMException('ab', 'AbortError')))))
+        .mockResolvedValueOnce(new Response('{"error":"abgewiesen"}', { status }))
+        .mockResolvedValueOnce(gut())
+      vi.stubGlobal('fetch', holen)
+      const senden = () => submitCheckin('https://example.invalid', 'z', { e: status })
+      const erster = expect(senden()).rejects.toThrow('antwortet gerade nicht')
+      await vi.advanceTimersByTimeAsync(30_100)
+      await erster
+      await expect(senden()).rejects.toMatchObject({ status })
+      await expect(senden()).resolves.toEqual({ ok: true })
+      const alle = kennungen(holen)
+      expect(alle).toHaveLength(3)
+      expect(new Set(alle).size).toBe(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('nimmt nach einem veralteten Text (409) mit neuer Fassung eine neue Kennung', async () => {
+    const holen = vi.fn().mockResolvedValueOnce(new Response('{"error":"veraltet","code":"consent_text_veraltet"}', { status: 409 }))
+      .mockResolvedValueOnce(gut())
+    vi.stubGlobal('fetch', holen)
+    await expect(submitCheckin('https://example.invalid', 'z', { f: 5, consent_versorgung_hash: 'a' })).rejects.toMatchObject({ code: 'consent_text_veraltet' })
+    await submitCheckin('https://example.invalid', 'z', { f: 5, consent_versorgung_hash: 'b' })
+    const [alt, neu] = kennungen(holen)
+    expect(neu).not.toBe(alt)
   })
 
   it('endet auch, wenn der Inhalt der Antwort nie kommt', async () => {
