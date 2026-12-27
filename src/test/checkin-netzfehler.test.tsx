@@ -9,8 +9,8 @@ afterEach(() => { vi.unstubAllGlobals() })
 describe('Check-in ohne Netz', () => {
   it.each(['Load failed', 'Failed to fetch'])('meldet „%s“ auf Deutsch, beim Laden und beim Absenden', async (text) => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError(text)))
-    await expect(submitCheckin('https://example.invalid', 'z', { a: 1 })).rejects.toThrow('Keine Verbindung.')
-    await expect(fetchCheckinConfig('probe')).rejects.toThrow('Keine Verbindung.')
+    await expect(submitCheckin('https://example.invalid', 'z', { a: 1 })).rejects.toThrow(/^Keine Verbindung\. .*angekommen sein\. .*unverändert noch einmal ab/)
+    await expect(fetchCheckinConfig('probe')).rejects.toThrow('Keine Verbindung. Bitte prüfe das WLAN und versuche es noch einmal.')
   })
 
   it('verwendet beim zweiten Versuch mit denselben Angaben dieselbe Kennung', async () => {
@@ -86,7 +86,7 @@ describe('Antwort unbrauchbar', () => {
         .mockResolvedValueOnce(gut())
       vi.stubGlobal('fetch', holen)
       const senden = () => submitCheckin('https://example.invalid', 'z', { e: status })
-      const erster = expect(senden()).rejects.toThrow('antwortet gerade nicht')
+      const erster = expect(senden()).rejects.toThrow(/antwortet gerade nicht\. .*unverändert noch einmal ab/)
       await vi.advanceTimersByTimeAsync(30_100)
       await erster
       await expect(senden()).rejects.toMatchObject({ status })

@@ -309,6 +309,7 @@ const CheckInFormDynamic = ({ config, onSubmit }: Props) => {
         title: "Fehler",
         description: error instanceof Error ? error.message : "Etwas ist schiefgelaufen. Bitte versuche es erneut.",
         variant: "destructive",
+        duration: Infinity, // Bleibt bis zum nächsten Absenden oder „Neu beginnen“: Wer kurz wegsieht, soll sie noch lesen.
       });
     } finally {
       setIsLoading(false);

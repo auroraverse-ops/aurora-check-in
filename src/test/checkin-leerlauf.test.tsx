@@ -206,6 +206,21 @@ it('räumt die Fehlermeldung weg, sobald erneut abgesendet wird', async () => {
   expect(offen()).toBe(0)
 })
 
+it('lässt die Fehlermeldung stehen, bis der Kunde etwas tut', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  try {
+    render(<Toaster />)
+    await oeffnen('?geraet=handy')
+    await ausfuellen()
+    vi.mocked(submitCheckin).mockRejectedValueOnce(new CheckinSubmitError('Bitte noch einmal', 504, null))
+    await absenden()
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+    expect(document.querySelectorAll('li[data-state="open"]').length).toBe(1)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it('räumt die Fehlermeldung auch mit „Neu beginnen“ weg', async () => {
   render(<Toaster />)
   await oeffnen()

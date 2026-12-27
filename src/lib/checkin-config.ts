@@ -111,15 +111,16 @@ const CONFIG_API_BASE = import.meta.env.VITE_SUPABASE_URL || 'https://supabase-t
 
 // Ohne Grenze bliebe ein hängendes Tablet mit den Angaben des Kunden stehen.
 const ANTWORT_GRENZE_MS = 30_000
-async function mitGrenze<T>(aufruf: (signal: AbortSignal) => Promise<T>): Promise<T> {
+const NOCHMAL_LADEN = { stumm: 'Bitte versuche es noch einmal oder wende dich an das Team.', ohneNetz: 'Bitte prüfe das WLAN und versuche es noch einmal.' }
+async function mitGrenze<T>(aufruf: (signal: AbortSignal) => Promise<T>, rat = NOCHMAL_LADEN): Promise<T> {
   const abbruch = new AbortController()
   const uhr = setTimeout(() => abbruch.abort(), ANTWORT_GRENZE_MS)
   try {
     return await aufruf(abbruch.signal)
   } catch (e) {
-    if (abbruch.signal.aborted) throw new Error('Der Server antwortet gerade nicht. Bitte versuche es noch einmal oder wende dich an das Team.')
+    if (abbruch.signal.aborted) throw new Error(`Der Server antwortet gerade nicht. ${rat.stumm}`)
     // Ohne Netz wirft fetch einen TypeError mit englischem Browsertext („Load failed“, „Failed to fetch“).
-    if (e instanceof TypeError) throw new Error('Keine Verbindung. Bitte prüfe das WLAN und versuche es noch einmal.')
+    if (e instanceof TypeError) throw new Error(`Keine Verbindung. ${rat.ohneNetz}`)
     throw e
   } finally {
     clearTimeout(uhr)
@@ -172,7 +173,11 @@ export class CheckinSubmitError extends Error {
   }
 }
 
-const ANTWORT_UNKLAR = 'Der Server hat nicht richtig geantwortet. Dein Check-in kann trotzdem angekommen sein. Bitte sende ihn unverändert noch einmal ab, dann kommt er nicht doppelt an.'
+// Geänderte Angaben bekämen eine neue Kennung und damit womöglich einen zweiten Check-in, deshalb „unverändert“.
+const UNVERAENDERT = 'sende ihn unverändert noch einmal ab, dann kommt er nicht doppelt an.'
+const VIELLEICHT_DA = 'Dein Check-in kann trotzdem angekommen sein.'
+const ANTWORT_UNKLAR = `Der Server hat nicht richtig geantwortet. ${VIELLEICHT_DA} Bitte ${UNVERAENDERT}`
+const NOCHMAL_SENDEN = { stumm: `${VIELLEICHT_DA} Bitte ${UNVERAENDERT}`, ohneNetz: `${VIELLEICHT_DA} Bitte prüfe das WLAN und ${UNVERAENDERT}` }
 
 // Bricht die Verbindung ab oder antwortet der Server mit einem Fehler (5xx) oder unlesbar, kann der Check-in trotzdem
 // angekommen sein. Jeder weitere Versuch mit denselben Angaben trägt deshalb dieselbe Kennung, bis einer bestätigt ist.
@@ -209,7 +214,7 @@ export async function submitCheckin(
       body: JSON.stringify({ ...data, request_id: requestId }),
     })
     return { res, inhalt: await inhaltLesen(res) }
-  })
+  }, NOCHMAL_SENDEN)
 
   const angekommen = res.ok && antwort?.ok === true
   const abgelehnt = res.status >= 400 && res.status < 500
