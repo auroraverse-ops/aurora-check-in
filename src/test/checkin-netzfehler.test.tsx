@@ -25,6 +25,56 @@ describe('Check-in ohne Netz', () => {
   })
 })
 
+// CHECKIN-ANTWORT-KAPUTT-2712: Der erste Versuch kann angekommen sein, eine neue Kennung legte einen zweiten Check-in an.
+describe('Antwort unbrauchbar', () => {
+  const kennungen = (holen: ReturnType<typeof vi.fn>) => holen.mock.calls.map((c) => JSON.parse(c[1].body).request_id)
+  const gut = () => new Response('{"ok":true}', { status: 200 })
+
+  it.each([
+    ['504 mit Fehlerseite', '<html>Gateway</html>', 504],
+    ['abgeschnittene Antwort', '{"ok":', 200],
+    ['leere Antwort', '', 200],
+  ])('%s: deutscher Satz und dieselbe Kennung beim zweiten Tipp', async (name, inhalt, status) => {
+    const holen = vi.fn().mockResolvedValueOnce(new Response(inhalt, { status })).mockResolvedValueOnce(gut())
+    vi.stubGlobal('fetch', holen)
+    await expect(submitCheckin('https://example.invalid', 'z', { name })).rejects.toThrow('kann trotzdem angekommen sein')
+    await expect(submitCheckin('https://example.invalid', 'z', { name })).resolves.toEqual({ ok: true })
+    const [erste, zweite] = kennungen(holen)
+    expect(erste).toBeTruthy()
+    expect(zweite).toBe(erste)
+  })
+
+  it('nimmt nach Erfolg oder Ablehnung eine neue Kennung und zeigt den Satz des Servers', async () => {
+    const holen = vi.fn().mockResolvedValueOnce(new Response('{"error":"Zu viele Check-ins","code":"x"}', { status: 429 }))
+      .mockImplementation(async () => gut())
+    vi.stubGlobal('fetch', holen)
+    await expect(submitCheckin('https://example.invalid', 'z', { c: 3 })).rejects.toMatchObject({ message: 'Zu viele Check-ins', status: 429, code: 'x' })
+    await submitCheckin('https://example.invalid', 'z', { c: 3 })
+    await submitCheckin('https://example.invalid', 'z', { c: 3 })
+    expect(new Set(kennungen(holen)).size).toBe(3)
+  })
+
+  it('endet auch, wenn der Inhalt der Antwort nie kommt', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.stubGlobal('fetch', vi.fn(async (_ziel: string, { signal }: { signal: AbortSignal }) => ({
+        ok: true, status: 200,
+        json: () => new Promise((_, fehler) => signal.addEventListener('abort', () => fehler(new DOMException('ab', 'AbortError')))),
+      })))
+      const ende = expect(submitCheckin('https://example.invalid', 'z', { d: 4 })).rejects.toThrow('antwortet gerade nicht')
+      await vi.advanceTimersByTimeAsync(30_100)
+      await ende
+    } finally {
+      vi.useRealTimers()
+    }
+  }, 3000)
+
+  it('meldet eine unlesbare Antwort beim Laden auf Deutsch', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('<html>', { status: 200 })))
+    await expect(fetchCheckinConfig('probe')).rejects.toThrow('konnte gerade nicht geladen werden')
+  })
+})
+
 describe('Gesperrter Absendeknopf', () => {
   const einstellungen = {
     tenant_name: 'Optik Probe', tenant_slug: 'probe', fields: {},

@@ -111,7 +111,7 @@ const CONFIG_API_BASE = import.meta.env.VITE_SUPABASE_URL || 'https://supabase-t
 
 // Ohne Grenze bliebe ein hängendes Tablet mit den Angaben des Kunden stehen.
 const ANTWORT_GRENZE_MS = 30_000
-async function mitGrenze(aufruf: (signal: AbortSignal) => Promise<Response>): Promise<Response> {
+async function mitGrenze<T>(aufruf: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const abbruch = new AbortController()
   const uhr = setTimeout(() => abbruch.abort(), ANTWORT_GRENZE_MS)
   try {
@@ -126,16 +126,28 @@ async function mitGrenze(aufruf: (signal: AbortSignal) => Promise<Response>): Pr
   }
 }
 
+/** Liest den Inhalt; null, wenn er kein JSON ist (z. B. die Fehlerseite eines Zwischenservers). Netzfehler gehen weiter. */
+async function inhaltLesen(res: Response): Promise<Record<string, unknown> | null> {
+  try {
+    return await res.json()
+  } catch (e) {
+    if (e instanceof SyntaxError) return null
+    throw e
+  }
+}
+const fehlertext = (inhalt: Record<string, unknown> | null, sonst: string) =>
+  typeof inhalt?.error === 'string' && inhalt.error ? inhalt.error : sonst
+
 export async function fetchCheckinConfig(tenantSlug: string, filialeSlug?: string): Promise<CheckinConfig> {
   const params = new URLSearchParams({ tenant: tenantSlug })
   if (filialeSlug) params.set('filiale', filialeSlug)
 
-  const res = await mitGrenze((signal) => fetch(`${CONFIG_API_BASE}/functions/v1/checkin-config?${params}`, { signal }))
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: 'Unbekannter Fehler' }))
-    throw new Error(err.error || `Config-Fehler (${res.status})`)
-  }
-  return res.json()
+  return mitGrenze(async (signal) => {
+    const res = await fetch(`${CONFIG_API_BASE}/functions/v1/checkin-config?${params}`, { signal })
+    const inhalt = await inhaltLesen(res)
+    if (!res.ok || !inhalt) throw new Error(fehlertext(inhalt, 'Der Check-in konnte gerade nicht geladen werden. Bitte versuche es noch einmal.'))
+    return inhalt as unknown as CheckinConfig
+  })
 }
 
 /**
@@ -160,7 +172,9 @@ export class CheckinSubmitError extends Error {
   }
 }
 
-// Bricht die Verbindung ab, kann der Check-in trotzdem angekommen sein. Ein zweiter Versuch mit denselben Angaben
+const ANTWORT_UNKLAR = 'Der Server hat nicht richtig geantwortet. Dein Check-in kann trotzdem angekommen sein. Bitte sende ihn noch einmal ab, er kommt nicht doppelt an.'
+
+// Bricht die Verbindung ab oder antwortet der Server mit einem Fehler (5xx) oder unlesbar, kann der Check-in trotzdem angekommen sein. Ein zweiter Versuch mit denselben Angaben
 // trägt deshalb dieselbe Kennung.
 let offenerVersuch: { inhalt: string; id: string } | null = null
 
@@ -179,27 +193,31 @@ export async function submitCheckin(
   const requestId = offenerVersuch?.inhalt === inhalt ? offenerVersuch.id : safeRandomUUID()
   offenerVersuch = { inhalt, id: requestId }
 
-  const res = await mitGrenze((signal) => fetch(submitUrl, {
-    signal,
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Checkin-Token': submitToken,
-    },
-    body: JSON.stringify({ ...data, request_id: requestId }),
-  }))
+  const { res, inhalt: antwort } = await mitGrenze(async (signal) => {
+    const res = await fetch(submitUrl, {
+      signal,
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Checkin-Token': submitToken,
+      },
+      body: JSON.stringify({ ...data, request_id: requestId }),
+    })
+    return { res, inhalt: await inhaltLesen(res) }
+  })
 
-  offenerVersuch = null
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: 'Unbekannter Fehler' }))
+  const angekommen = res.ok && antwort?.ok === true
+  const abgelehnt = res.status >= 400 && res.status < 500
+  if (angekommen || abgelehnt) offenerVersuch = null
+  if (!angekommen) {
     throw new CheckinSubmitError(
-      err.error || `Submit-Fehler (${res.status})`,
+      fehlertext(antwort, abgelehnt ? 'Der Check-in wurde nicht angenommen. Bitte versuche es noch einmal oder wende dich an das Team.' : ANTWORT_UNKLAR),
       res.status,
-      typeof err.code === 'string' ? err.code : null,
+      typeof antwort?.code === 'string' ? antwort.code : null,
     )
   }
 
-  return res.json()
+  return { ok: true }
 }
 
 // Legacy-Modus prüfen: Wenn VITE_STANDORT gesetzt ist, läuft die App im AKZ-Legacy-Modus
