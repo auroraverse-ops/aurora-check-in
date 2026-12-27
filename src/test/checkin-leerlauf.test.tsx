@@ -205,3 +205,30 @@ it('räumt die Fehlermeldung weg, sobald erneut abgesendet wird', async () => {
   expect(screen.getByText(/Hallo Dora/)).toBeInTheDocument()
   expect(offen()).toBe(0)
 })
+
+it('räumt die Fehlermeldung auch mit „Neu beginnen“ weg', async () => {
+  render(<Toaster />)
+  await oeffnen()
+  await ausfuellen()
+  const offen = () => document.querySelectorAll('li[data-state="open"]').length
+  vi.mocked(submitCheckin).mockRejectedValueOnce(new CheckinSubmitError('Bitte noch einmal', 504, null))
+  await absenden()
+  expect(offen()).toBe(1)
+  fireEvent.click(screen.getByRole('button', { name: 'Neu beginnen' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Angaben löschen' }))
+  expect(vorname().value).toBe('')
+  expect(offen()).toBe(0)
+})
+
+it('sperrt das Formular, solange gesendet wird, und gibt es nach einem Fehler wieder frei', async () => {
+  await oeffnen('?geraet=handy')
+  await ausfuellen()
+  let scheitern = (_: Error) => {}
+  vi.mocked(submitCheckin).mockReturnValueOnce(new Promise((_, nein) => { scheitern = nein }))
+  const gesperrt = () => document.querySelector('form')!.hasAttribute('inert')
+  expect(gesperrt()).toBe(false)
+  await absenden()
+  expect(gesperrt()).toBe(true)
+  await act(async () => { scheitern(new CheckinSubmitError('Bitte noch einmal', 504, null)) })
+  expect(gesperrt()).toBe(false)
+})

@@ -172,13 +172,15 @@ export class CheckinSubmitError extends Error {
   }
 }
 
-const ANTWORT_UNKLAR = 'Der Server hat nicht richtig geantwortet. Dein Check-in kann trotzdem angekommen sein. Bitte sende ihn noch einmal ab, er kommt nicht doppelt an.'
+const ANTWORT_UNKLAR = 'Der Server hat nicht richtig geantwortet. Dein Check-in kann trotzdem angekommen sein. Bitte sende ihn unverändert noch einmal ab, dann kommt er nicht doppelt an.'
 
 // Bricht die Verbindung ab oder antwortet der Server mit einem Fehler (5xx) oder unlesbar, kann der Check-in trotzdem
 // angekommen sein. Jeder weitere Versuch mit denselben Angaben trägt deshalb dieselbe Kennung, bis einer bestätigt ist.
 // Auch eine Ablehnung verwirft sie nicht: 401 und 429 können kommen, bevor der Server nach der Kennung sieht, und sagen
 // nichts über einen früheren Versuch. Geänderte Angaben oder Einwilligungstexte bekommen ohnehin eine neue.
-let offenerVersuch: { inhalt: string; id: string } | null = null
+// Nach 15 Minuten gilt der Versuch als vergessen: Wer später mit gleichen Angaben wiederkommt, ist ein neuer Besuch.
+const VERSUCH_GILT_MS = 15 * 60 * 1000
+let offenerVersuch: { inhalt: string; id: string; um: number } | null = null
 
 export async function submitCheckin(
   submitUrl: string,
@@ -192,8 +194,9 @@ export async function submitCheckin(
   // bzw. im Non-Secure-Context (HTTP-Messe-Tablet). request_id dient nur der
   // Idempotenz — kein Sicherheitswert, Fallbacks daher unbedenklich.
   const inhalt = JSON.stringify(data)
-  const requestId = offenerVersuch?.inhalt === inhalt ? offenerVersuch.id : safeRandomUUID()
-  offenerVersuch = { inhalt, id: requestId }
+  const bekannt = offenerVersuch?.inhalt === inhalt && Date.now() - offenerVersuch.um < VERSUCH_GILT_MS
+  const requestId = bekannt ? offenerVersuch!.id : safeRandomUUID()
+  offenerVersuch = { inhalt, id: requestId, um: Date.now() }
 
   const { res, inhalt: antwort } = await mitGrenze(async (signal) => {
     const res = await fetch(submitUrl, {

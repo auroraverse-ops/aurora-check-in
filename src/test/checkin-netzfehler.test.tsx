@@ -56,6 +56,25 @@ describe('Antwort unbrauchbar', () => {
     expect(danach).not.toBe(erfolg)
   })
 
+  it('vergisst einen unbestätigten Versuch nach 15 Minuten: Gleiche Angaben sind dann ein neuer Besuch', async () => {
+    vi.useFakeTimers()
+    try {
+      const holen = vi.fn().mockImplementation(async () => new Response('', { status: 504 }))
+      vi.stubGlobal('fetch', holen)
+      const senden = () => expect(submitCheckin('https://example.invalid', 'z', { f: 6 })).rejects.toThrow('unverändert noch einmal ab')
+      await senden()
+      vi.setSystemTime(Date.now() + 14 * 60_000)
+      await senden()
+      vi.setSystemTime(Date.now() + 15 * 60_000)
+      await senden()
+      const [erste, zweite, dritte] = kennungen(holen)
+      expect(zweite).toBe(erste)
+      expect(dritte).not.toBe(erste)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   // Der erste Versuch läuft im Server weiter, der zweite wird vor der Kennungsprüfung abgewiesen.
   it.each([429, 401])('Zeitlimit, dann %i: Auch der dritte Versuch trägt dieselbe Kennung', async (status) => {
     vi.useFakeTimers()

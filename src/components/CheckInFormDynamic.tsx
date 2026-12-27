@@ -158,6 +158,7 @@ const CheckInFormDynamic = ({ config, onSubmit }: Props) => {
     setConsentAuswahl(LEERE_AUSWAHL);
     setBeruehrt(false);
     setNeuFrage(false);
+    dismiss(); // Die Meldung zum Versuch des vorigen Kunden geht den nächsten nichts an.
     setFormularNr((n) => n + 1);
   };
   // Nicht am eigenen Handy: Dort sieht kein nächster Kunde das Formular.
@@ -350,6 +351,8 @@ const CheckInFormDynamic = ({ config, onSubmit }: Props) => {
   return (
     <form
       key={formularNr}
+      // Gesendet wird der Stand beim Tippen auf den Knopf: Bis zur Antwort lässt sich nichts mehr umstellen, auch kein Haken.
+      {...(isLoading ? { inert: "" } : {})}
       onSubmit={handleSubmit}
       // Nicht als Capture: React zeichnet sonst vor dem Übernehmen neu, und das erste getippte Zeichen geht verloren.
       onClick={() => setBeruehrt(true)}
