@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import CheckinPage from '../pages/CheckinPage'
+import { Toaster } from '../components/ui/toaster'
 import { CheckinSubmitError, fetchCheckinConfig, submitCheckin, type CheckinConfig } from '../lib/checkin-config'
 
 vi.mock('../lib/checkin-config', async (original) => ({
@@ -190,4 +191,17 @@ it.each([true, false])('Bildschirmzeit geht nur mit, wenn der Betrieb danach fra
   const gesendet = vi.mocked(submitCheckin).mock.calls[0][2]
   if (gefragt) expect(gesendet.bildschirmzeit).toBe(10)
   else expect(gesendet).not.toHaveProperty('bildschirmzeit')
+})
+
+it('räumt die Fehlermeldung weg, sobald erneut abgesendet wird', async () => {
+  render(<Toaster />)
+  await oeffnen('?geraet=handy')
+  await ausfuellen()
+  const offen = () => document.querySelectorAll('li[data-state="open"]').length
+  vi.mocked(submitCheckin).mockRejectedValueOnce(new CheckinSubmitError('Bitte sende ihn noch einmal ab', 504, null)).mockResolvedValue({ ok: true })
+  await absenden()
+  expect(offen()).toBe(1)
+  await absenden()
+  expect(screen.getByText(/Hallo Dora/)).toBeInTheDocument()
+  expect(offen()).toBe(0)
 })

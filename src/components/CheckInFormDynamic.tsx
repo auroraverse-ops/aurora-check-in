@@ -124,7 +124,7 @@ const LEERES_FORMULAR = {
 };
 
 const CheckInFormDynamic = ({ config, onSubmit }: Props) => {
-  const { toast } = useToast();
+  const { toast, dismiss } = useToast();
   // CHECKIN-PRAXIS-1001 Punkt 5: Vorschläge des Browsers nur auf dem eigenen Handy (Link mit ?geraet=handy).
   const [autofill] = useState(() => autofillErlaubt(window.location.search));
   const [isLoading, setIsLoading] = useState(false);
@@ -232,6 +232,7 @@ const CheckInFormDynamic = ({ config, onSubmit }: Props) => {
     }
 
     setIsLoading(true);
+    dismiss(); // Sonst steht „Bitte sende ihn noch einmal ab“ noch neben dem Willkommen.
 
     try {
       // v2 Payload — strukturiert, kein Matching mehr nötig
