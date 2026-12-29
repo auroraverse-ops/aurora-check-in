@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback, useMemo, type SyntheticEvent 
 import { useParams } from "react-router-dom";
 import { fetchCheckinConfig, submitCheckin, type CheckinConfig } from "@/lib/checkin-config";
 import CheckInFormDynamic from "@/components/CheckInFormDynamic";
-import { CONSENT_VERALTET_HINWEIS, istWortlautVeraltet, zeigeWartemeldung } from "@/lib/consent-v3";
+import { CONSENT_VERALTET_HINWEIS, istWortlautVeraltet, wortlautKennung, zeigeWartemeldung } from "@/lib/consent-v3";
 import { zeigeRechtsSperre } from "@/lib/rechtsseiten";
 import RechtsFusszeile from "@/components/RechtsFusszeile";
 
@@ -101,14 +101,31 @@ const CheckinPage = () => {
     loadConfig();
   }, [loadConfig]);
 
-  // Token alle 12 Minuten erneuern (TTL = 15 Min, Refresh bei 80%)
+  // Im Hintergrund erneuern: ohne Ladebild und ohne Fehlerseite, sonst verschwände das Formular
+  // samt allem, was der Kunde gerade eingetippt hat (CI-02). Scheitert es, bleibt der alte Stand.
+  const [fehlversuche, setFehlversuche] = useState(0);
+  const geladenUm = useRef(0);
+  const erneuereStill = useCallback(async (): Promise<CheckinConfig | null> => {
+    if (!tenant) return null;
+    try {
+      const cfg = await fetchCheckinConfig(tenant, filiale);
+      setConfig(cfg);
+      setError(null); // Eine alte Fehlerseite stünde sonst vor dem wieder verfügbaren Formular.
+      setFehlversuche(0);
+      return cfg;
+    } catch {
+      setFehlversuche((n) => n + 1);
+      return null;
+    }
+  }, [tenant, filiale]);
+
+  // Token alle 12 Minuten erneuern (TTL = 15 Min, Refresh bei 80%), nach einem Fehlschlag jede Minute.
+  useEffect(() => { if (config) geladenUm.current = Date.now(); }, [config]);
   useEffect(() => {
     if (!config) return;
-    const interval = setInterval(() => {
-      loadConfig();
-    }, 12 * 60 * 1000);
-    return () => clearInterval(interval);
-  }, [config, loadConfig]);
+    const timer = setTimeout(erneuereStill, (fehlversuche > 0 ? 1 : 12) * 60 * 1000);
+    return () => clearTimeout(timer);
+  }, [config, fehlversuche, erneuereStill]);
 
   // Video-Geschwindigkeit
   useEffect(() => {
@@ -123,12 +140,19 @@ const CheckinPage = () => {
   // gesehen hat, waere kein Nachweis (Spec §5.5 Hash-Bindung, S5).
   const handleSubmit = async (data: Record<string, unknown>) => {
     if (!config) throw new Error("Konfiguration nicht geladen");
+    let stand = config;
+    // Nach dem Ruhezustand ist das Zugriffszeichen abgelaufen, die Erneuerung läuft vielleicht noch.
+    if (Date.now() - geladenUm.current > 12 * 60 * 1000) {
+      const neu = await erneuereStill();
+      if (neu && wortlautKennung(neu.consent) !== wortlautKennung(config.consent)) throw new Error(CONSENT_VERALTET_HINWEIS);
+      if (neu) stand = neu;
+    }
     try {
-      return await submitCheckin(config.submit_url, config.submit_token, data);
+      return await submitCheckin(stand.submit_url, stand.submit_token, data);
     } catch (err) {
       if (istWortlautVeraltet(err)) {
-        await loadConfig();
-        throw new Error(CONSENT_VERALTET_HINWEIS);
+        if (await erneuereStill()) throw new Error(CONSENT_VERALTET_HINWEIS);
+        throw new Error("Die Einwilligungstexte haben sich geändert und konnten nicht geladen werden. Bitte versuche es gleich noch einmal oder wende dich an das Team.");
       }
       throw err;
     }

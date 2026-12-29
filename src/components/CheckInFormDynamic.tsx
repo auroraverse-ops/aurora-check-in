@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useToast } from "@/hooks/use-toast";
 import GlassInput from "./GlassInput";
 import GeburtsdatumFelder from "./GeburtsdatumFelder";
@@ -12,11 +12,24 @@ import { calculateAge } from "@/lib/age";
 import { autofillErlaubt, autofillKennung } from "@/lib/eingabe-geraet";
 import ConsentBlockV3 from "./ConsentBlockV3";
 import {
+  CONSENT_VERALTET_HINWEIS,
   LEERE_AUSWAHL,
   baueConsentPayload,
   darfAbsenden,
+  wortlautKennung,
   type ConsentAuswahl,
 } from "@/lib/consent-v3";
+import { useLeerlauf } from "@/hooks/use-leerlauf";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 
 // Hobby-Kategorien (seit 2026-04-15: v2 Payload-Schema)
 // Motorradfahren neu seit 2026-04, Golfen seit 2026-05.
@@ -94,12 +107,31 @@ interface Props {
 
 const AKUSTIK_AB_ALTER = 50;
 
+const LEERES_FORMULAR = {
+  anrede: "" as "" | "herr" | "frau" | "divers",
+  vorname: "",
+  nachname: "",
+  geburtsdatum: "",
+  handy: "+49 ",
+  email: "",
+  email_nicht_vorhanden: false,
+  sehhilfe: [] as string[],
+  hobbys: [] as string[],
+  bildschirmzeit: 10,
+  beschwerden: [] as string[],
+  gruppen_gespraeche: false,
+  marketing_quelle: "" as "" | "empfehlung" | "suchmaschine" | "social_media" | "radio" | "zeitung_flyer" | "keine_angabe",
+};
+
 const CheckInFormDynamic = ({ config, onSubmit }: Props) => {
-  const { toast } = useToast();
+  const { toast, dismiss } = useToast();
   // CHECKIN-PRAXIS-1001 Punkt 5: Vorschläge des Browsers nur auf dem eigenen Handy (Link mit ?geraet=handy).
   const [autofill] = useState(() => autofillErlaubt(window.location.search));
   const [isLoading, setIsLoading] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
+  // Begruessung mit Vornamen (Leutkirch 17.09.): nur der eben selbst eingegebene Vorname,
+  // nur fuer die Dauer des Dankesbildschirms; danach wieder leer (oeffentliches Tablet).
+  const [begruessungsName, setBegruessungsName] = useState("");
 
   // Einwilligungs-Architektur T6: das Formular wird nur noch gerendert, wenn der
   // v3-Weg aktiv ist (CheckinPage zeigt sonst die Wartemeldung). Den v2-Rueckfall
@@ -108,25 +140,48 @@ const CheckInFormDynamic = ({ config, onSubmit }: Props) => {
 
   useEffect(() => {
     if (!isSuccess) return;
-    const timer = setTimeout(() => setIsSuccess(false), 10000);
+    const timer = setTimeout(() => {
+      setIsSuccess(false);
+      setBegruessungsName("");
+    }, 10000);
     return () => clearTimeout(timer);
   }, [isSuccess]);
 
-  const [formData, setFormData] = useState({
-    anrede: "" as "" | "herr" | "frau" | "divers",
-    vorname: "",
-    nachname: "",
-    geburtsdatum: "",
-    handy: "+49 ",
-    email: "",
-    email_nicht_vorhanden: false,
-    sehhilfe: [] as string[],
-    hobbys: [] as string[],
-    bildschirmzeit: 10,
-    beschwerden: [] as string[],
-    gruppen_gespraeche: false,
-    marketing_quelle: "" as "" | "empfehlung" | "suchmaschine" | "social_media" | "radio" | "zeitung_flyer" | "keine_angabe",
-  });
+  const [formData, setFormData] = useState(LEERES_FORMULAR);
+
+  // CI-11: Alles leeren, auch halbe Geburtsdaten und aufgeklappte Texte (neuer Schlüssel baut das Formular neu auf).
+  const [formularNr, setFormularNr] = useState(0);
+  const [beruehrt, setBeruehrt] = useState(false);
+  const [neuFrage, setNeuFrage] = useState(false);
+  const neuBeginnen = () => {
+    setFormData(LEERES_FORMULAR);
+    setConsentAuswahl(LEERE_AUSWAHL);
+    setBeruehrt(false);
+    setNeuFrage(false);
+    dismiss(); // Die Meldung zum Versuch des vorigen Kunden geht den nächsten nichts an.
+    setFormularNr((n) => n + 1);
+  };
+  // Nicht am eigenen Handy: Dort sieht kein nächster Kunde das Formular.
+  const leerlauf = useLeerlauf(beruehrt && !autofill && !isLoading && !isSuccess, neuBeginnen);
+
+  // Das Formular bleibt beim Erneuern der Einstellungen stehen (CI-02). Hat sich dabei der Einwilligungstext geändert,
+  // gelten gesetzte Haken nicht mehr: Sie gehörten zu einem anderen Wortlaut. Beim Zeichnen geprüft, nicht danach,
+  // damit alte Haken nie zusammen mit dem neuen Text absendbar sind.
+  const kennung = wortlautKennung(config.consent);
+  const [gezeigteKennung, setGezeigteKennung] = useState(kennung);
+  const hakenVerworfen = useRef(false);
+  if (kennung !== gezeigteKennung) {
+    setGezeigteKennung(kennung);
+    if (consentAuswahl.versorgung || consentAuswahl.kanaele.length > 0) {
+      hakenVerworfen.current = true;
+      setConsentAuswahl(LEERE_AUSWAHL);
+    }
+  }
+  useEffect(() => {
+    if (!hakenVerworfen.current) return;
+    hakenVerworfen.current = false;
+    toast({ title: "Bitte noch einmal bestätigen", description: CONSENT_VERALTET_HINWEIS });
+  }, [gezeigteKennung, toast]);
 
   // Akustik-Frage: nur sichtbar wenn Feature-Flag aktiv UND Kunde >= 50 Jahre
   const alter = calculateAge(formData.geburtsdatum);
@@ -178,6 +233,7 @@ const CheckInFormDynamic = ({ config, onSubmit }: Props) => {
     }
 
     setIsLoading(true);
+    dismiss(); // Sonst steht „Bitte sende ihn noch einmal ab“ noch neben dem Willkommen.
 
     try {
       // v2 Payload — strukturiert, kein Matching mehr nötig
@@ -187,16 +243,19 @@ const CheckInFormDynamic = ({ config, onSubmit }: Props) => {
         sonnenbrille_ohne_staerke: formData.sehhilfe.includes("sonnenbrille_ohne_staerke"),
       };
 
+      // Nur senden, was gerade zu sehen ist: Der Betrieb kann ein Feld beim Erneuern abgeschaltet haben.
+      const hobbys = config.fields.hobbys ? formData.hobbys : [];
+      const beschwerden = config.fields.beschwerden ? formData.beschwerden : [];
       const hobbysObj = {
-        sport: formData.hobbys.filter((h) => HOBBY_SPORT.includes(h)),
-        naharbeit: formData.hobbys.filter((h) => HOBBY_NAHARBEIT.includes(h)),
-        outdoor: formData.hobbys.filter((h) => HOBBY_OUTDOOR.includes(h)),
+        sport: hobbys.filter((h) => HOBBY_SPORT.includes(h)),
+        naharbeit: hobbys.filter((h) => HOBBY_NAHARBEIT.includes(h)),
+        outdoor: hobbys.filter((h) => HOBBY_OUTDOOR.includes(h)),
       };
 
       const beschwerdenObj = {
-        trockene_augen: formData.beschwerden.includes("Trockene Augen"),
-        nackenschmerzen: formData.beschwerden.includes("Nackenschmerzen"),
-        lichtempfindlichkeit: formData.beschwerden.includes("Lichtempfindlichkeit"),
+        trockene_augen: beschwerden.includes("Trockene Augen"),
+        nackenschmerzen: beschwerden.includes("Nackenschmerzen"),
+        lichtempfindlichkeit: beschwerden.includes("Lichtempfindlichkeit"),
       };
 
       const payload: Record<string, unknown> = {
@@ -213,7 +272,8 @@ const CheckInFormDynamic = ({ config, onSubmit }: Props) => {
         email_nicht_vorhanden: result.data.email_nicht_vorhanden,
         sehhilfe: sehhilfeObj,
         hobbys: hobbysObj,
-        bildschirmzeit: result.data.bildschirmzeit,
+        // Ohne die Frage kein Wert: Die Vorgabe von 10 Stunden stünde sonst als Angabe des Kunden in der Akte.
+        ...(config.fields.bildschirmzeit ? { bildschirmzeit: result.data.bildschirmzeit } : {}),
         beschwerden: beschwerdenObj,
       };
 
@@ -234,35 +294,22 @@ const CheckInFormDynamic = ({ config, onSubmit }: Props) => {
 
       // Marketing-Attribution (2026-07): nur senden wenn der Kunde etwas ausgewaehlt
       // hat. Leerer String -> Feld weglassen (Backend speichert dann NULL).
-      if (result.data.marketing_quelle) {
+      if (config.fields.marketing_quelle && result.data.marketing_quelle) {
         payload.marketing_quelle = result.data.marketing_quelle;
       }
 
       await onSubmit(payload);
+      setBegruessungsName(result.data.vorname);
       setIsSuccess(true);
-      setFormData({
-        anrede: "",
-        vorname: "",
-        nachname: "",
-        geburtsdatum: "",
-        handy: "+49 ",
-        email: "",
-        email_nicht_vorhanden: false,
-        sehhilfe: [],
-        hobbys: [],
-        bildschirmzeit: 10,
-        beschwerden: [],
-        gruppen_gespraeche: false,
-        marketing_quelle: "",
-      });
       // Der naechste Kunde faengt bei leeren Haken an — nie bei denen des vorigen.
-      setConsentAuswahl(LEERE_AUSWAHL);
+      neuBeginnen();
     } catch (error) {
       console.error("Check-in error:", error);
       toast({
         title: "Fehler",
         description: error instanceof Error ? error.message : "Etwas ist schiefgelaufen. Bitte versuche es erneut.",
         variant: "destructive",
+        duration: Infinity, // Bleibt bis zum nächsten Absenden oder „Neu beginnen“: Wer kurz wegsieht, soll sie noch lesen.
       });
     } finally {
       setIsLoading(false);
@@ -288,7 +335,9 @@ const CheckInFormDynamic = ({ config, onSubmit }: Props) => {
           </svg>
         </div>
         <h2 className="text-3xl font-bold text-white leading-snug">
-          Willkommen bei {config.tenant_name},
+          {begruessungsName
+            ? <>Hallo {begruessungsName}, willkommen bei {config.tenant_name}!</>
+            : <>Willkommen bei {config.tenant_name},</>}
         </h2>
         <p className="text-xl text-white/80 font-medium">
           Schön dass du da bist!
@@ -301,7 +350,16 @@ const CheckInFormDynamic = ({ config, onSubmit }: Props) => {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-8">
+    <form
+      key={formularNr}
+      // Gesendet wird der Stand beim Tippen auf den Knopf: Bis zur Antwort lässt sich nichts mehr umstellen, auch kein Haken.
+      {...(isLoading ? { inert: "" } : {})}
+      onSubmit={handleSubmit}
+      // Nicht als Capture: React zeichnet sonst vor dem Übernehmen neu, und das erste getippte Zeichen geht verloren.
+      onClick={() => setBeruehrt(true)}
+      onInput={() => setBeruehrt(true)}
+      className="space-y-8"
+    >
       {/* Anrede — Pflichtfeld, vor dem Namen. UI-Label "Sonstiges" -> DB "divers" */}
       <div className="space-y-4">
         <label className="form-label">
@@ -504,11 +562,58 @@ const CheckInFormDynamic = ({ config, onSubmit }: Props) => {
         <button
           type="submit"
           disabled={isLoading || !darfAbsenden(consentAuswahl)}
+          aria-describedby={darfAbsenden(consentAuswahl) ? undefined : "absenden-hinweis"}
           className="aurora-button"
         >
           {isLoading ? "WIRD VERARBEITET..." : "JETZT EINCHECKEN"}
         </button>
+        {!isLoading && config.consent?.verfuegbar && !darfAbsenden(consentAuswahl) && (
+          <p id="absenden-hinweis" className="mt-3 text-center text-base text-white/80">
+            Bitte bestätige oben zuerst die Einwilligung zur Versorgung.
+          </p>
+        )}
+        {!autofill && (
+          <button
+            type="button"
+            disabled={isLoading}
+            onClick={() => setNeuFrage(true)}
+            className="mt-4 w-full min-h-12 rounded-xl text-base text-white/70 underline hover:text-white transition-colors"
+          >
+            Neu beginnen
+          </button>
+        )}
       </div>
+
+      <AlertDialog open={leerlauf.fragen || neuFrage}>
+        <AlertDialogContent className="border-white/15 bg-neutral-900 text-white">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-2xl">{leerlauf.fragen ? "Noch da?" : "Neu beginnen?"}</AlertDialogTitle>
+            <AlertDialogDescription className="text-base text-white/80">
+              {leerlauf.fragen
+                ? "Zum Schutz deiner Daten leeren wir das Formular in wenigen Sekunden."
+                : "Deine bisherigen Angaben werden gelöscht."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="gap-3">
+            <AlertDialogAction
+              className="min-h-12 text-base border border-white/20 bg-white/10 text-white hover:bg-white/20"
+              onClick={neuBeginnen}
+            >
+              {leerlauf.fragen ? "Neu beginnen" : "Angaben löschen"}
+            </AlertDialogAction>
+            {/* Als „Abbrechen“ angelegt, weil der Dialog diesen Knopf vorwählt: Die Eingabetaste darf nichts löschen. */}
+            <AlertDialogCancel
+              className="mt-0 min-h-12 text-base border-0 bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+              onClick={() => {
+                setNeuFrage(false);
+                leerlauf.weiter();
+              }}
+            >
+              Weiter ausfüllen
+            </AlertDialogCancel>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </form>
   );
 };

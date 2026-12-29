@@ -196,6 +196,18 @@ export function baueConsentPayload(
 }
 
 /**
+ * Woran haengt ein gesetzter Haken? Aendert sich diese Kennung, waehrend das Formular offen ist, gehoert er zu
+ * einem Text, den der Kunde so nicht mehr vor sich hat (CI-02: das Formular bleibt beim Erneuern stehen).
+ */
+export function wortlautKennung(consent: ConsentConfig | undefined): string {
+  if (!consent) return ''
+  return JSON.stringify([
+    consent.versorgung?.version, consent.versorgung?.hash, consent.kontakt?.version, consent.kontakt?.hash,
+    consent.kanaele, consent.whatsapp_option,
+  ])
+}
+
+/**
  * Erkennt die 409-Antwort `consent_text_veraltet`: der Wortlaut auf dem Tablet
  * ist aelter als der freigegebene. Dann NICHT speichern, sondern die Config neu
  * laden und den Kunden erneut bestaetigen lassen — eine Einwilligung in einen

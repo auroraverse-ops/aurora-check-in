@@ -109,16 +109,46 @@ export interface Rechtsseiten {
 // Config-API-URL — Default Testserver, überschreibbar per Env
 const CONFIG_API_BASE = import.meta.env.VITE_SUPABASE_URL || 'https://supabase-test.askitech.de'
 
+// Ohne Grenze bliebe ein hängendes Tablet mit den Angaben des Kunden stehen.
+const ANTWORT_GRENZE_MS = 30_000
+const NOCHMAL_LADEN = { stumm: 'Bitte versuche es noch einmal oder wende dich an das Team.', ohneNetz: 'Bitte prüfe das WLAN und versuche es noch einmal.' }
+async function mitGrenze<T>(aufruf: (signal: AbortSignal) => Promise<T>, rat = NOCHMAL_LADEN): Promise<T> {
+  const abbruch = new AbortController()
+  const uhr = setTimeout(() => abbruch.abort(), ANTWORT_GRENZE_MS)
+  try {
+    return await aufruf(abbruch.signal)
+  } catch (e) {
+    if (abbruch.signal.aborted) throw new Error(`Der Server antwortet gerade nicht. ${rat.stumm}`)
+    // Ohne Netz wirft fetch einen TypeError mit englischem Browsertext („Load failed“, „Failed to fetch“).
+    if (e instanceof TypeError) throw new Error(`Keine Verbindung. ${rat.ohneNetz}`)
+    throw e
+  } finally {
+    clearTimeout(uhr)
+  }
+}
+
+/** Liest den Inhalt; null, wenn er kein JSON ist (z. B. die Fehlerseite eines Zwischenservers). Netzfehler gehen weiter. */
+async function inhaltLesen(res: Response): Promise<Record<string, unknown> | null> {
+  try {
+    return await res.json()
+  } catch (e) {
+    if (e instanceof SyntaxError) return null
+    throw e
+  }
+}
+const fehlertext = (inhalt: Record<string, unknown> | null, sonst: string) =>
+  typeof inhalt?.error === 'string' && inhalt.error ? inhalt.error : sonst
+
 export async function fetchCheckinConfig(tenantSlug: string, filialeSlug?: string): Promise<CheckinConfig> {
   const params = new URLSearchParams({ tenant: tenantSlug })
   if (filialeSlug) params.set('filiale', filialeSlug)
 
-  const res = await fetch(`${CONFIG_API_BASE}/functions/v1/checkin-config?${params}`)
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: 'Unbekannter Fehler' }))
-    throw new Error(err.error || `Config-Fehler (${res.status})`)
-  }
-  return res.json()
+  return mitGrenze(async (signal) => {
+    const res = await fetch(`${CONFIG_API_BASE}/functions/v1/checkin-config?${params}`, { signal })
+    const inhalt = await inhaltLesen(res)
+    if (!res.ok || !inhalt) throw new Error(fehlertext(inhalt, 'Der Check-in konnte gerade nicht geladen werden. Bitte versuche es noch einmal.'))
+    return inhalt as unknown as CheckinConfig
+  })
 }
 
 /**
@@ -143,6 +173,20 @@ export class CheckinSubmitError extends Error {
   }
 }
 
+// Geänderte Angaben bekämen eine neue Kennung und damit womöglich einen zweiten Check-in, deshalb „unverändert“.
+const UNVERAENDERT = 'sende ihn unverändert noch einmal ab, dann kommt er nicht doppelt an.'
+const VIELLEICHT_DA = 'Dein Check-in kann trotzdem angekommen sein.'
+const ANTWORT_UNKLAR = `Der Server hat nicht richtig geantwortet. ${VIELLEICHT_DA} Bitte ${UNVERAENDERT}`
+const NOCHMAL_SENDEN = { stumm: `${VIELLEICHT_DA} Bitte ${UNVERAENDERT}`, ohneNetz: `${VIELLEICHT_DA} Bitte prüfe das WLAN und ${UNVERAENDERT}` }
+
+// Bricht die Verbindung ab oder antwortet der Server mit einem Fehler (5xx) oder unlesbar, kann der Check-in trotzdem
+// angekommen sein. Jeder weitere Versuch mit denselben Angaben trägt deshalb dieselbe Kennung, bis einer bestätigt ist.
+// Auch eine Ablehnung verwirft sie nicht: 401 und 429 können kommen, bevor der Server nach der Kennung sieht, und sagen
+// nichts über einen früheren Versuch. Geänderte Angaben oder Einwilligungstexte bekommen ohnehin eine neue.
+// Nach 15 Minuten gilt der Versuch als vergessen: Wer später mit gleichen Angaben wiederkommt, ist ein neuer Besuch.
+const VERSUCH_GILT_MS = 15 * 60 * 1000
+let offenerVersuch: { inhalt: string; id: string; um: number } | null = null
+
 export async function submitCheckin(
   submitUrl: string,
   submitToken: string,
@@ -154,27 +198,36 @@ export async function submitCheckin(
   // safeRandomUUID statt crypto.randomUUID(): letzteres crasht auf iOS Safari <15.4
   // bzw. im Non-Secure-Context (HTTP-Messe-Tablet). request_id dient nur der
   // Idempotenz — kein Sicherheitswert, Fallbacks daher unbedenklich.
-  const requestId = safeRandomUUID()
+  const inhalt = JSON.stringify(data)
+  const bekannt = offenerVersuch?.inhalt === inhalt && Date.now() - offenerVersuch.um < VERSUCH_GILT_MS
+  const requestId = bekannt ? offenerVersuch!.id : safeRandomUUID()
+  offenerVersuch = { inhalt, id: requestId, um: Date.now() }
 
-  const res = await fetch(submitUrl, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Checkin-Token': submitToken,
-    },
-    body: JSON.stringify({ ...data, request_id: requestId }),
-  })
+  const { res, inhalt: antwort } = await mitGrenze(async (signal) => {
+    const res = await fetch(submitUrl, {
+      signal,
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Checkin-Token': submitToken,
+      },
+      body: JSON.stringify({ ...data, request_id: requestId }),
+    })
+    return { res, inhalt: await inhaltLesen(res) }
+  }, NOCHMAL_SENDEN)
 
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: 'Unbekannter Fehler' }))
+  const angekommen = res.ok && antwort?.ok === true
+  const abgelehnt = res.status >= 400 && res.status < 500
+  if (angekommen) offenerVersuch = null
+  if (!angekommen) {
     throw new CheckinSubmitError(
-      err.error || `Submit-Fehler (${res.status})`,
+      fehlertext(antwort, abgelehnt ? 'Der Check-in wurde nicht angenommen. Bitte versuche es noch einmal oder wende dich an das Team.' : ANTWORT_UNKLAR),
       res.status,
-      typeof err.code === 'string' ? err.code : null,
+      typeof antwort?.code === 'string' ? antwort.code : null,
     )
   }
 
-  return res.json()
+  return { ok: true }
 }
 
 // Legacy-Modus prüfen: Wenn VITE_STANDORT gesetzt ist, läuft die App im AKZ-Legacy-Modus
